@@ -1,0 +1,10 @@
+{
+  "domain": "zont_local",
+  "name": "Zont Local",
+  "version": "1.0.0",
+  "documentation": "https://github.com/kavlab/zont_local",
+  "requirements": ["aiohttp"],
+  "config_flow": true,
+  "dependencies": [],
+  "codeowners": ["@kavlab"]
+}
