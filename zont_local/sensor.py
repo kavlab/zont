@@ -1,165 +1,538 @@
+"""Сенсоры интеграции Zont Local."""
+
+from __future__ import annotations
+
 import logging
+from typing import Any
 
-from homeassistant.components.sensor import SensorEntity
-from homeassistant.components.sensor.const import SensorDeviceClass, SensorStateClass
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.helpers.typing import StateType
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfElectricPotential,
+    UnitOfPressure,
+    UnitOfTemperature,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .const import (
+    ANALOG_ALARM_STATES,
+    ANALOG_UNITS,
+    BOILER_STATE_MAP,
+    BOILER_STATE_OPTIONS,
+    NO_TEMPERATURE,
+    TYPE_ANALOG_INP,
+    TYPE_BOILER_ADAPT,
+    TYPE_HEAT_MODE,
+    TYPE_RADIO_SENS,
+    TYPE_TEMP_CIRCUIT,
+    TYPE_TEMP_SENS_AN,
+    TYPE_TEMP_SENS_DIG,
+    TYPE_WEB_ELEM,
+)
+from .coordinator import ZontDataUpdateCoordinator
+from .entity import ZontBaseEntity
 
 _LOGGER = logging.getLogger(__name__)
 
-
-async def async_setup_entry(hass, entry, async_add_entities):
-    coordinator = hass.data[DOMAIN][entry.entry_id]
-
-    # Проверяем, есть ли уже данные
-    if not coordinator.data:
-        _LOGGER.info("No data available yet, entities will be added when data arrives")
-        # Добавляем пустой список - сенсоры будут добавлены позже через слушатель
-        async_add_entities([])
-
-        # Регистрируем слушатель для добавления сенсоров при получении данных
-        def _add_entities():
-            if coordinator.data:
-                entities = [
-                    ZontSensor(coordinator, key) for key in coordinator.data.keys()
-                ]
-                if entities:
-                    _LOGGER.info(f"Adding {len(entities)} sensor entities")
-                    async_add_entities(entities)
-
-        # Подписываемся на обновления координатора
-        coordinator.async_add_listener(_add_entities)
-        return
-
-    # Если данные уже есть, создаем сенсоры сразу
-    entities = [ZontSensor(coordinator, key) for key in coordinator.data.keys()]
-
-    if entities:
-        _LOGGER.info(f"Adding {len(entities)} sensor entities immediately")
-        async_add_entities(entities)
-    else:
-        _LOGGER.warning("No sensor data available to create entities")
+# Единицы аналоговых входов, для которых известен device class
+ANALOG_DEVICE_CLASSES: dict[int, SensorDeviceClass] = {
+    0: SensorDeviceClass.VOLTAGE,   # В
+    2: SensorDeviceClass.PRESSURE,  # бар
+}
 
 
-class ZontSensor(CoordinatorEntity, SensorEntity):
-    """Датчик Zont с координатором обновлений."""
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Создание сенсоров по данным первого опроса контроллера."""
+    coordinator: ZontDataUpdateCoordinator = entry.runtime_data
+    entities: list[SensorEntity] = []
 
-    def __init__(self, coordinator, key):
-        super().__init__(coordinator)
-        self.key = key
-        self._attr_unique_id = f"zont_{key}"
-
-        # Получаем данные датчика для настройки
-        payload = coordinator.data.get(key, {})
+    for key, payload in coordinator.data.items():
         sensor_type = payload.get("type")
+        name = payload.get("name") or key
 
-        # Устанавливаем начальное имя
-        self._attr_name = payload.get("name", key)
-
-        # Настраиваем единицы измерения и класс устройства
-        self._setup_sensor_properties(sensor_type)
-
-    def _setup_sensor_properties(self, sensor_type):
-        """Настраиваем свойства датчика в зависимости от типа."""
-        if sensor_type in (0, 1, 27):  # analog_inp, temp_sens_dig, temp_sens_an
-            if sensor_type in (1, 27):  # температурные датчики
-                self._attr_native_unit_of_measurement = "°C"
-                self._attr_unit_of_measurement = "°C"
-                self._attr_device_class = SensorDeviceClass.TEMPERATURE
-                self._attr_state_class = SensorStateClass.MEASUREMENT
-            else:  # аналоговый вход
-                self._attr_unit_of_measurement = None
-                self._attr_device_class = None
-                self._attr_state_class = SensorStateClass.MEASUREMENT
-        elif sensor_type == 8:  # radio_sens
-            self._attr_unit_of_measurement = "dBm"
-            self._attr_device_class = SensorDeviceClass.SIGNAL_STRENGTH
-            self._attr_state_class = SensorStateClass.MEASUREMENT
-        elif sensor_type == 16:  # temp_circuit
-            self._attr_native_unit_of_measurement = "°C"
-            self._attr_unit_of_measurement = "°C"
-            self._attr_device_class = SensorDeviceClass.TEMPERATURE
-            self._attr_state_class = SensorStateClass.MEASUREMENT
-        elif sensor_type == 20:  # heat_mode - булево значение
-            self._attr_unit_of_measurement = None
-            self._attr_device_class = None
-            self._attr_state_class = None
+        if sensor_type == TYPE_TEMP_CIRCUIT:
+            entities.extend(_circuit_entities(coordinator, entry, key, name, payload))
+        elif sensor_type in (TYPE_TEMP_SENS_DIG, TYPE_TEMP_SENS_AN):
+            entities.append(ZontTemperatureSensor(coordinator, entry, key, name, "t"))
+        elif sensor_type == TYPE_ANALOG_INP:
+            stype = payload.get("stype")
+            if stype in ANALOG_ALARM_STATES or payload.get("u") == 8:
+                # Значение показывается как текстовое состояние («Норма»/«Протечка»
+                # и т.п.) — сенсор создаёт платформа binary_sensor.
+                continue
+            entities.append(ZontAnalogSensor(coordinator, entry, key, name))
+        elif sensor_type == TYPE_RADIO_SENS:
+            entities.extend(_radio_entities(coordinator, entry, key, name, payload))
+        elif sensor_type == TYPE_WEB_ELEM:
+            entities.extend(_web_elem_entities(coordinator, entry, key, name, payload))
+        elif sensor_type == TYPE_BOILER_ADAPT:
+            entities.extend(_boiler_entities(coordinator, entry, key, name, payload))
+        elif sensor_type == TYPE_HEAT_MODE:
+            # Режимы без собственного состояния: активный режим виден
+            # в контуре (поле m_id) — сенсор ZontCircuitModeSensor
+            continue
         else:
-            self._attr_unit_of_measurement = None
-            self._attr_device_class = None
-            self._attr_state_class = SensorStateClass.MEASUREMENT
+            _LOGGER.debug("Неизвестный тип устройства %s (%s), пропускаем", sensor_type, key)
 
-    @property
-    def available(self) -> bool:
-        """Сущность доступна если координатор имеет данные и последнее обновление прошло успешно."""
-        return (
-            self.coordinator.last_update_success and self.key in self.coordinator.data
+    async_add_entities(entities)
+
+
+def _circuit_entities(
+    coordinator: ZontDataUpdateCoordinator,
+    entry: ConfigEntry,
+    key: str,
+    name: str,
+    payload: dict[str, Any],
+) -> list[SensorEntity]:
+    """Сущности температурного контура."""
+    if payload.get("stype") == 0:
+        # Контур не настроен — WebUI его скрывает
+        return []
+    entities: list[SensorEntity] = [
+        ZontTemperatureSensor(coordinator, entry, key, name, "c")
+    ]
+    if "s" in payload:
+        entities.append(
+            ZontTemperatureSensor(
+                coordinator, entry, key, f"{name}: целевая", "s", unique_suffix="target"
+            )
         )
+    if payload.get("m_id"):
+        entities.append(ZontCircuitModeSensor(coordinator, entry, key, f"{name}: режим"))
+    return entities
+
+
+def _radio_entities(
+    coordinator: ZontDataUpdateCoordinator,
+    entry: ConfigEntry,
+    key: str,
+    name: str,
+    payload: dict[str, Any],
+) -> list[SensorEntity]:
+    """Сущности радиодатчика: температура, влажность, батарея, сигнал."""
+    entities: list[SensorEntity] = []
+    temperature = payload.get("t")
+    if temperature is not None and temperature < 6000:
+        # t >= 6000 означает отсутствие датчика температуры (WebUI скрывает)
+        entities.append(ZontTemperatureSensor(coordinator, entry, key, name, "t"))
+    if payload.get("h"):
+        entities.append(ZontRadioHumiditySensor(coordinator, entry, key, f"{name}: влажность"))
+    entities.append(ZontRadioBatterySensor(coordinator, entry, key, f"{name}: батарея"))
+    entities.append(ZontRadioSignalSensor(coordinator, entry, key, f"{name}: сигнал"))
+    return entities
+
+
+def _web_elem_entities(
+    coordinator: ZontDataUpdateCoordinator,
+    entry: ConfigEntry,
+    key: str,
+    name: str,
+    payload: dict[str, Any],
+) -> list[SensorEntity]:
+    """Сущности веб-элемента."""
+    stype = payload.get("stype")
+    if stype == 0:
+        return [ZontWebElemTextSensor(coordinator, entry, key, name)]
+    if stype == 3:
+        return [
+            ZontWebElemAnalogOutSensor(coordinator, entry, key, f"{name}: выход")
+        ]
+    # stype 1/2 (переключатели) — состояние создаёт платформа binary_sensor
+    return []
+
+
+def _boiler_entities(
+    coordinator: ZontDataUpdateCoordinator,
+    entry: ConfigEntry,
+    key: str,
+    name: str,
+    payload: dict[str, Any],
+) -> list[SensorEntity]:
+    """Сущности адаптера котла (цифровая шина)."""
+    entities: list[SensorEntity] = []
+    for field, title in (("water", "подача"), ("return", "обратка"), ("dhw", "ГВС")):
+        if field in payload:
+            entities.append(
+                ZontTemperatureSensor(
+                    coordinator, entry, key, f"{name}: {title}", field, unique_suffix=field
+                )
+            )
+    if "modul" in payload:
+        entities.append(ZontBoilerModulationSensor(coordinator, entry, key, f"{name}: модуляция"))
+    if "press" in payload:
+        entities.append(ZontBoilerPressureSensor(coordinator, entry, key, f"{name}: давление"))
+    if "err" in payload:
+        entities.append(ZontBoilerErrorSensor(coordinator, entry, key, f"{name}: код ошибки"))
+    if "state" in payload:
+        entities.append(ZontBoilerStateSensor(coordinator, entry, key, f"{name}: состояние"))
+    return entities
+
+
+def _to_float(value: Any) -> float | None:
+    """Безопасное преобразование в float."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+class ZontTemperatureSensor(ZontBaseEntity, SensorEntity):
+    """Температура: контуры (c), целевая (s), датчики (t), адаптер котла."""
+
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(
+        self,
+        coordinator: ZontDataUpdateCoordinator,
+        entry: ConfigEntry,
+        key: str,
+        name: str,
+        field: str,
+        unique_suffix: str | None = None,
+    ) -> None:
+        """Инициализация с указанием поля payload."""
+        super().__init__(coordinator, entry, key, name, unique_suffix)
+        self._field = field
 
     @property
-    def native_value(self):
-        """Возвращаем основное значение датчика с правильным типом."""
-        if not self.available:
+    def native_value(self) -> float | None:
+        """Значение температуры, None если датчика нет (-273)."""
+        value = _to_float(self.payload.get(self._field))
+        if value is None or value == NO_TEMPERATURE:
             return None
+        return value
 
-        payload = self.coordinator.data.get(self.key, {})
-        sensor_type = payload.get("type")
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Дополнительные атрибуты payload."""
+        return self.payload_attributes(self._field)
 
-        # Получаем сырое значение
-        raw_value = None
-        if "v" in payload:
-            raw_value = payload["v"]
-        elif "t" in payload:
-            raw_value = payload["t"]
 
-        if raw_value is None:
-            return None
+class ZontAnalogSensor(ZontBaseEntity, SensorEntity):
+    """Значение аналогового входа с единицами измерения из WebUI."""
 
-        # Преобразуем значение в зависимости от типа датчика
-        return self._convert_value(raw_value, sensor_type)
+    _attr_state_class = SensorStateClass.MEASUREMENT
 
-    def _convert_value(self, value, sensor_type):
-        """Преобразуем значение в нужный тип."""
-        if sensor_type in (0, 1, 27):  # Числовые типы
-            try:
-                # Пытаемся преобразовать в float
-                return float(value)
-            except (ValueError, TypeError):
-                return None
-        elif sensor_type == 20:  # heat_mode - булево
-            # Преобразуем в булево значение
-            if isinstance(value, bool):
-                return value
-            elif isinstance(value, (int, float)):
-                return bool(value)
-            elif isinstance(value, str):
-                return value.lower() in ("true", "1", "on", "yes")
-            else:
-                return bool(value)
+    def __init__(
+        self,
+        coordinator: ZontDataUpdateCoordinator,
+        entry: ConfigEntry,
+        key: str,
+        name: str,
+    ) -> None:
+        """Инициализация с выбором единиц измерения."""
+        super().__init__(coordinator, entry, key, name)
+        unit_index = self.payload.get("u")
+        if isinstance(unit_index, int) and 0 <= unit_index < len(ANALOG_UNITS):
+            self._attr_native_unit_of_measurement = ANALOG_UNITS[unit_index]
+            self._attr_device_class = ANALOG_DEVICE_CLASSES.get(unit_index)
         else:
-            # Для остальных типов оставляем как есть, но пытаемся сделать числом
-            try:
-                return float(value)
-            except (ValueError, TypeError):
-                return value
+            self._attr_native_unit_of_measurement = None
+            self._attr_device_class = None
 
     @property
-    def extra_state_attributes(self):
-        """Дополнительные атрибуты из полезной нагрузки."""
-        if not self.available:
-            return {}
-
-        payload = self.coordinator.data.get(self.key, {})
-        # Исключаем основные поля из атрибутов
-        excluded_keys = {"v", "t", "name", "type", "id"}
-        return {k: v for k, v in payload.items() if k not in excluded_keys}
+    def native_value(self) -> float | None:
+        """Числовое значение входа."""
+        return _to_float(self.payload.get("v"))
 
     @property
-    def name(self):
-        """Имя датчика, может обновляться."""
-        if not self.available:
-            return self._attr_name
-        payload = self.coordinator.data.get(self.key, {})
-        return payload.get("name", self._attr_name)
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Дополнительные атрибуты payload."""
+        return self.payload_attributes("v")
+
+
+class ZontCircuitModeSensor(ZontBaseEntity, SensorEntity):
+    """Активный режим отопления контура (по m_id из данных heat_mode)."""
+
+    def __init__(
+        self,
+        coordinator: ZontDataUpdateCoordinator,
+        entry: ConfigEntry,
+        key: str,
+        name: str,
+    ) -> None:
+        """Инициализация."""
+        super().__init__(coordinator, entry, key, name, unique_suffix="mode")
+
+    @property
+    def native_value(self) -> str | None:
+        """Имя активного режима."""
+        mode_id = self.payload.get("m_id")
+        if not mode_id:
+            return None
+        for item in self.coordinator.data.values():
+            if item.get("type") == TYPE_HEAT_MODE and item.get("id") == mode_id:
+                return item.get("name")
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Дополнительные атрибуты payload."""
+        return self.payload_attributes()
+
+
+class ZontRadioHumiditySensor(ZontBaseEntity, SensorEntity):
+    """Влажность радиодатчика."""
+
+    _attr_device_class = SensorDeviceClass.HUMIDITY
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(
+        self,
+        coordinator: ZontDataUpdateCoordinator,
+        entry: ConfigEntry,
+        key: str,
+        name: str,
+    ) -> None:
+        """Инициализация."""
+        super().__init__(coordinator, entry, key, name, unique_suffix="humidity")
+
+    @property
+    def native_value(self) -> float | None:
+        """Влажность, %."""
+        return _to_float(self.payload.get("h"))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Дополнительные атрибуты payload."""
+        return self.payload_attributes("h")
+
+
+class ZontRadioBatterySensor(ZontBaseEntity, SensorEntity):
+    """Батарея радиодатчика."""
+
+    _attr_device_class = SensorDeviceClass.VOLTAGE
+    _attr_native_unit_of_measurement = UnitOfElectricPotential.VOLT
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self,
+        coordinator: ZontDataUpdateCoordinator,
+        entry: ConfigEntry,
+        key: str,
+        name: str,
+    ) -> None:
+        """Инициализация."""
+        super().__init__(coordinator, entry, key, name, unique_suffix="battery")
+
+    @property
+    def native_value(self) -> float | None:
+        """Напряжение батареи, В."""
+        return _to_float(self.payload.get("b"))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Дополнительные атрибуты payload."""
+        return self.payload_attributes("b")
+
+
+class ZontRadioSignalSensor(ZontBaseEntity, SensorEntity):
+    """Уровень сигнала радиодатчика, дБм (пересчёт как в JS WebUI)."""
+
+    _attr_device_class = SensorDeviceClass.SIGNAL_STRENGTH
+    _attr_native_unit_of_measurement = "dBm"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self,
+        coordinator: ZontDataUpdateCoordinator,
+        entry: ConfigEntry,
+        key: str,
+        name: str,
+    ) -> None:
+        """Инициализация."""
+        super().__init__(coordinator, entry, key, name, unique_suffix="signal")
+
+    @property
+    def native_value(self) -> int | None:
+        """Уровень сигнала, дБм."""
+        raw = self.payload.get("r")
+        if not isinstance(raw, int):
+            return None
+        return (raw - 256) / 2 - 73 if raw >= 128 else raw / 2 - 73
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Дополнительные атрибуты payload."""
+        return self.payload_attributes("r")
+
+
+class ZontWebElemTextSensor(ZontBaseEntity, SensorEntity):
+    """Текстовое значение веб-элемента (stype 0)."""
+
+    def __init__(
+        self,
+        coordinator: ZontDataUpdateCoordinator,
+        entry: ConfigEntry,
+        key: str,
+        name: str,
+    ) -> None:
+        """Инициализация."""
+        super().__init__(coordinator, entry, key, name)
+
+    @property
+    def native_value(self) -> str | None:
+        """Текст веб-элемента."""
+        value = self.payload.get("t")
+        return str(value) if value is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Дополнительные атрибуты payload."""
+        return self.payload_attributes("t")
+
+
+class ZontWebElemAnalogOutSensor(ZontBaseEntity, SensorEntity):
+    """Значение аналогового выхода веб-элемента (stype 3), В."""
+
+    _attr_device_class = SensorDeviceClass.VOLTAGE
+    _attr_native_unit_of_measurement = UnitOfElectricPotential.VOLT
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(
+        self,
+        coordinator: ZontDataUpdateCoordinator,
+        entry: ConfigEntry,
+        key: str,
+        name: str,
+    ) -> None:
+        """Инициализация."""
+        super().__init__(coordinator, entry, key, name, unique_suffix="output")
+
+    @property
+    def native_value(self) -> float | None:
+        """Значение выхода, В (s хранится в десятых вольта)."""
+        value = _to_float(self.payload.get("s"))
+        return value / 10 if value is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Дополнительные атрибуты payload."""
+        return self.payload_attributes("s", "min", "max")
+
+
+class ZontBoilerModulationSensor(ZontBaseEntity, SensorEntity):
+    """Модуляция горелки котла, %."""
+
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(
+        self,
+        coordinator: ZontDataUpdateCoordinator,
+        entry: ConfigEntry,
+        key: str,
+        name: str,
+    ) -> None:
+        """Инициализация."""
+        super().__init__(coordinator, entry, key, name, unique_suffix="modulation")
+
+    @property
+    def native_value(self) -> float | None:
+        """Модуляция, %."""
+        return _to_float(self.payload.get("modul"))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Дополнительные атрибуты payload."""
+        return self.payload_attributes("modul")
+
+
+class ZontBoilerPressureSensor(ZontBaseEntity, SensorEntity):
+    """Давление в системе котла."""
+
+    _attr_device_class = SensorDeviceClass.PRESSURE
+    _attr_native_unit_of_measurement = UnitOfPressure.BAR
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(
+        self,
+        coordinator: ZontDataUpdateCoordinator,
+        entry: ConfigEntry,
+        key: str,
+        name: str,
+    ) -> None:
+        """Инициализация."""
+        super().__init__(coordinator, entry, key, name, unique_suffix="pressure")
+
+    @property
+    def native_value(self) -> float | None:
+        """Давление, бар."""
+        return _to_float(self.payload.get("press"))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Дополнительные атрибуты payload."""
+        return self.payload_attributes("press")
+
+
+class ZontBoilerErrorSensor(ZontBaseEntity, SensorEntity):
+    """Код ошибки адаптера/котла."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(
+        self,
+        coordinator: ZontDataUpdateCoordinator,
+        entry: ConfigEntry,
+        key: str,
+        name: str,
+    ) -> None:
+        """Инициализация."""
+        super().__init__(coordinator, entry, key, name, unique_suffix="error-code")
+
+    @property
+    def native_value(self) -> int | None:
+        """Код ошибки (0 — ошибок нет)."""
+        value = self.payload.get("err")
+        return int(value) if isinstance(value, (int, float)) else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Дополнительные атрибуты payload."""
+        return self.payload_attributes("err")
+
+
+class ZontBoilerStateSensor(ZontBaseEntity, SensorEntity):
+    """Состояние адаптера котла: off / on / error (enum с переводом)."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = BOILER_STATE_OPTIONS
+    _attr_translation_key = "boiler_state"
+
+    def __init__(
+        self,
+        coordinator: ZontDataUpdateCoordinator,
+        entry: ConfigEntry,
+        key: str,
+        name: str,
+    ) -> None:
+        """Инициализация."""
+        super().__init__(coordinator, entry, key, name, unique_suffix="state")
+        self._attr_translation_placeholders = {"name": name}
+
+    @property
+    def native_value(self) -> str | None:
+        """Состояние адаптера."""
+        return BOILER_STATE_MAP.get(self.payload.get("state"))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Дополнительные атрибуты payload."""
+        return self.payload_attributes("state")

@@ -1,36 +1,37 @@
-import logging
+"""Интеграция Zont Local: локальное подключение к контроллеру ZONT по WebSocket.
+
+Интеграция только читает данные контроллера (req_ids / req_state)
+и не отправляет никаких управляющих команд.
+"""
+
+from __future__ import annotations
+
+from typing import TypeAlias
+
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN
 from .coordinator import ZontDataUpdateCoordinator
 
-_LOGGER = logging.getLogger(__name__)
+PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
+
+ZontConfigEntry: TypeAlias = ConfigEntry[ZontDataUpdateCoordinator]
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Настройка интеграции."""
-    coordinator = ZontDataUpdateCoordinator(
-        hass,
-        host=entry.data["host"],
-        username=entry.data["username"],
-        password=entry.data["password"],
-    )
+async def async_setup_entry(hass: HomeAssistant, entry: ZontConfigEntry) -> bool:
+    """Настройка интеграции из записи конфигурации."""
+    coordinator = ZontDataUpdateCoordinator(hass, entry)
 
-    # Сохраняем координатор
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+    # Первое обновление: при ошибке HA сам повторит запуск (ConfigEntryNotReady)
+    await coordinator.async_config_entry_first_refresh()
 
-    # Запускаем первое обновление в фоне
-    await coordinator.async_refresh()
+    entry.runtime_data = coordinator
 
-    # Перенаправляем на платформу sensor
-    await hass.config_entries.async_forward_entry_setups(entry, ["sensor"])
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: ZontConfigEntry) -> bool:
     """Выгрузка интеграции."""
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, ["sensor"])
-    if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id)
-    return unload_ok
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

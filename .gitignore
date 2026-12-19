@@ -18,5 +18,6 @@ venv/
 
 # Secrets / local env
 .env
+.env.*
 *.secret*
 secrets.*
