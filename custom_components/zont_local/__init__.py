@@ -1,7 +1,7 @@
-"""Интеграция Zont Local: локальное подключение к контроллеру ZONT по WebSocket.
+"""Zont Local integration: local WebSocket connection to a ZONT controller.
 
-Интеграция только читает данные контроллера (req_ids / req_state)
-и не отправляет никаких управляющих команд.
+The integration only reads data from the controller (req_ids / req_state)
+and never sends any control commands (cmd).
 """
 
 from __future__ import annotations
@@ -20,10 +20,10 @@ ZontConfigEntry: TypeAlias = ConfigEntry[ZontDataUpdateCoordinator]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ZontConfigEntry) -> bool:
-    """Настройка интеграции из записи конфигурации."""
+    """Set up the integration from a config entry."""
     coordinator = ZontDataUpdateCoordinator(hass, entry)
 
-    # Первое обновление: при ошибке HA сам повторит запуск (ConfigEntryNotReady)
+    # First refresh: on failure HA retries the setup (ConfigEntryNotReady)
     await coordinator.async_config_entry_first_refresh()
 
     entry.runtime_data = coordinator
@@ -33,5 +33,5 @@ async def async_setup_entry(hass: HomeAssistant, entry: ZontConfigEntry) -> bool
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ZontConfigEntry) -> bool:
-    """Выгрузка интеграции."""
+    """Unload the integration."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

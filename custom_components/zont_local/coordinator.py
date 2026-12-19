@@ -1,4 +1,4 @@
-"""Координатор обновления данных ZONT."""
+"""ZONT data update coordinator."""
 
 from __future__ import annotations
 
@@ -23,10 +23,10 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class ZontDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
-    """Координатор: раз в DEFAULT_SCAN_INTERVAL опрашивает контроллер по WebSocket."""
+    """Poll the controller over WebSocket every DEFAULT_SCAN_INTERVAL seconds."""
 
     def __init__(self, hass: HomeAssistant, entry: _ZontConfigEntry) -> None:
-        """Инициализация координатора."""
+        """Initialize the coordinator."""
         super().__init__(
             hass,
             _LOGGER,
@@ -40,7 +40,7 @@ class ZontDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]
         self._password: str = entry.data[CONF_PASSWORD]
 
     async def _async_update_data(self) -> dict[str, dict[str, Any]]:
-        """Получить состояние всех устройств контроллера."""
+        """Fetch the state of every device on the controller."""
         session = async_get_clientsession(self.hass)
         try:
             return await async_get_state(session, self._host, self._username, self._password)
@@ -51,4 +51,4 @@ class ZontDataUpdateCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]
         except ZontError as err:
             raise UpdateFailed(str(err)) from err
         except (TimeoutError, aiohttp.ClientError) as err:
-            raise UpdateFailed(f"Ошибка связи с контроллером: {err}") from err
+            raise UpdateFailed(f"Communication error: {err}") from err

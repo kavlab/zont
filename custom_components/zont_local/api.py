@@ -1,10 +1,11 @@
-"""Клиент локального WebSocket API контроллера ZONT.
+"""Client for the local ZONT WebSocket API.
 
-Модуль не зависит от Home Assistant — только aiohttp/asyncio,
-что позволяет тестировать его автономно.
+This module has no Home Assistant dependencies (only aiohttp/asyncio),
+which makes it testable standalone.
 
-Все функции только читают данные (req_ids / req_state),
-никакие команды контроллеру не отправляются.
+All functions are read-only (req_ids / req_state): no commands (cmd)
+are ever sent to the controller, so integration never changes any
+controller or boiler settings.
 """
 
 from __future__ import annotations
@@ -27,19 +28,19 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class ZontError(Exception):
-    """Базовая ошибка API ZONT."""
+    """Base ZONT API error."""
 
 
 class ZontConnectionError(ZontError):
-    """Ошибка соединения или протокола."""
+    """Connection or protocol error."""
 
 
 class ZontAuthError(ZontError):
-    """Ошибка авторизации."""
+    """Authentication error."""
 
 
 def _normalize_host(host: str) -> str:
-    """Убираем схему и слэши, если пользователь ввёл их в поле хоста."""
+    """Strip scheme and trailing slashes if the user typed them into the host field."""
     host = host.strip().removeprefix("ws://").removeprefix("wss://")
     host = host.removeprefix("http://").removeprefix("https://")
     return host.rstrip("/")
@@ -51,9 +52,9 @@ async def async_get_state(
     username: str,
     password: str,
 ) -> dict[str, dict[str, Any]]:
-    """Подключиться к контроллеру и вернуть {ключ: payload} всех устройств.
+    """Connect to the controller and return {key: payload} for every device.
 
-    Ключ — "<имя типа>_<id>", как в JS WebUI (C[тип][id]).
+    The key is "<type name>_<id>", mirroring the WebUI JS (C[type][id]).
     """
     url = f"ws://{_normalize_host(host)}/ws"
     ws: aiohttp.ClientWebSocketResponse | None = None
@@ -61,23 +62,23 @@ async def async_get_state(
         try:
             ws = await session.ws_connect(url)
         except (TimeoutError, aiohttp.ClientError, OSError) as err:
-            raise ZontConnectionError(f"Не удалось подключиться к {url}: {err}") from err
+            raise ZontConnectionError(f"Failed to connect to {url}: {err}") from err
 
-        # 1) Авторизация
+        # 1) Authentication
         try:
             await ws.send_json({"user": username, "pass": password})
             auth_response = await ws.receive_json(timeout=AUTH_TIMEOUT)
         except TimeoutError as err:
-            raise ZontConnectionError("Таймаут авторизации") from err
+            raise ZontConnectionError("Timeout during authentication") from err
         except (ValueError, TypeError) as err:
-            raise ZontConnectionError(f"Некорректный ответ контроллера: {err}") from err
+            raise ZontConnectionError(f"Invalid controller response: {err}") from err
 
         if not isinstance(auth_response, dict) or "auth" not in auth_response:
-            raise ZontConnectionError(f"Неожиданный ответ при авторизации: {auth_response}")
+            raise ZontConnectionError(f"Unexpected auth response: {auth_response}")
         if auth_response.get("auth") != 200:
-            raise ZontAuthError(f"Авторизация не пройдена: {auth_response}")
+            raise ZontAuthError(f"Authentication failed: {auth_response}")
 
-        # 2) Запрашиваем списки id всех типов устройств
+        # 2) Request the list of device ids for every type
         for sensor_type in SENSOR_TYPES:
             await ws.send_json({"req_ids": sensor_type})
 
@@ -87,26 +88,26 @@ async def async_get_state(
             try:
                 msg = await ws.receive_json(timeout=STEP_TIMEOUT)
             except TimeoutError as err:
-                raise ZontConnectionError("Таймаут получения списков устройств") from err
+                raise ZontConnectionError("Timeout waiting for device id lists") from err
             except (ValueError, TypeError) as err:
-                raise ZontConnectionError(f"Некорректное сообщение при получении id: {err}") from err
+                raise ZontConnectionError(f"Invalid message while fetching ids: {err}") from err
             if "ids" in msg:
                 ids.extend(msg["ids"])
                 pending -= 1
             elif "error" in msg:
-                _LOGGER.warning("Ошибка запроса req_ids: %s", msg["error"])
+                _LOGGER.warning("req_ids error: %s", msg["error"])
                 pending -= 1
 
         if not ids:
-            raise ZontError("Контроллер не вернул ни одного устройства")
+            raise ZontError("The controller reported no devices")
 
-        _LOGGER.debug("Найдено устройств: %d", len(set(ids)))
+        _LOGGER.debug("Found %d devices", len(set(ids)))
 
-        # 3) Запрашиваем состояние каждого устройства
+        # 3) Request the state of every device
         for device_id in set(ids):
             await ws.send_json({"id": device_id, "req_state": 0})
 
-        # 4) Собираем ответы, пока не получим все или не истечёт таймаут
+        # 4) Collect responses until we have all of them or the timeout expires
         data: dict[str, dict[str, Any]] = {}
         expected = len(set(ids))
         loop = asyncio.get_running_loop()
@@ -120,7 +121,7 @@ async def async_get_state(
             except (ValueError, TypeError):
                 if ws.closed:
                     break
-                continue  # битое сообщение — пропускаем
+                continue  # broken message — skip it
             if not isinstance(msg, dict):
                 continue
             if "type" in msg and "id" in msg:
@@ -128,9 +129,9 @@ async def async_get_state(
                 data[f"{type_name}_{msg['id']}"] = msg
 
         if not data:
-            raise ZontError("Контроллер не вернул ни одного состояния устройства")
+            raise ZontError("The controller returned no device states")
 
-        _LOGGER.debug("Получены данные для %d из %d устройств", len(data), expected)
+        _LOGGER.debug("Received data for %d of %d devices", len(data), expected)
         return data
 
     finally:

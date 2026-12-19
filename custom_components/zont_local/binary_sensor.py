@@ -1,4 +1,4 @@
-"""Бинарные сенсоры интеграции Zont Local: тревоги, аварии, состояния вкл/выкл."""
+"""Binary sensors for the Zont Local integration: alarms, faults, on/off states."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ from .entity import ZontBaseEntity
 
 _LOGGER = logging.getLogger(__name__)
 
-DEFAULT_ALARM_STATES = ("Норма", "Сработал")
+DEFAULT_ALARM_STATES = ("Normal", "Triggered")
 
 
 async def async_setup_entry(
@@ -37,7 +37,7 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Создание бинарных сенсоров по данным первого опроса контроллера."""
+    """Create binary sensors from the first controller poll."""
     coordinator: ZontDataUpdateCoordinator = entry.runtime_data
     entities: list[BinarySensorEntity] = []
 
@@ -48,18 +48,18 @@ async def async_setup_entry(
         if sensor_type == TYPE_TEMP_CIRCUIT:
             if payload.get("stype") != 0:
                 entities.append(
-                    ZontFaultBinarySensor(coordinator, entry, key, f"{name}: авария", "f")
+                    ZontFaultBinarySensor(coordinator, entry, key, f"{name}: fault", "f")
                 )
         elif sensor_type in (TYPE_TEMP_SENS_DIG, TYPE_TEMP_SENS_AN):
             entities.append(
                 ZontAlarmBinarySensor(
-                    coordinator, entry, key, f"{name}: тревога", "trig", DEFAULT_ALARM_STATES
+                    coordinator, entry, key, f"{name}: alarm", "trig", DEFAULT_ALARM_STATES
                 )
             )
         elif sensor_type == TYPE_ANALOG_INP:
             stype = payload.get("stype")
             if stype in ANALOG_ALARM_STATES or payload.get("u") == 8:
-                # Текстовое состояние устройства («Закрыто/Открыто», «Норма/Протечка»...)
+                # Textual device state ("Closed/Open", "Normal/Leak"...)
                 entities.append(
                     ZontAlarmBinarySensor(
                         coordinator,
@@ -77,7 +77,7 @@ async def async_setup_entry(
                     coordinator,
                     entry,
                     key,
-                    f"{name}: тревога",
+                    f"{name}: alarm",
                     "trig",
                     RADIO_ALARM_STATES.get(stype, DEFAULT_ALARM_STATES),
                 )
@@ -89,16 +89,16 @@ async def async_setup_entry(
                 )
         elif sensor_type == TYPE_BOILER_ADAPT:
             entities.append(
-                ZontFaultBinarySensor(coordinator, entry, key, f"{name}: ошибка", "state", 2)
+                ZontFaultBinarySensor(coordinator, entry, key, f"{name}: error", "state", 2)
             )
         else:
-            _LOGGER.debug("Неизвестный тип устройства %s (%s), пропускаем", sensor_type, key)
+            _LOGGER.debug("Unknown device type %s (%s), skipping", sensor_type, key)
 
     async_add_entities(entities)
 
 
 class ZontAlarmBinarySensor(ZontBaseEntity, BinarySensorEntity):
-    """Тревога/текстовое состояние устройства по полю trig (0/1)."""
+    """Alarm / textual device state based on the trig field (0/1)."""
 
     def __init__(
         self,
@@ -109,29 +109,29 @@ class ZontAlarmBinarySensor(ZontBaseEntity, BinarySensorEntity):
         field: str,
         states: tuple[str, str],
     ) -> None:
-        """Инициализация с картой текстовых состояний."""
+        """Initialize with the text state mapping."""
         super().__init__(coordinator, entry, key, name, unique_suffix="alarm")
         self._field = field
         self._states = states
 
     @property
     def is_on(self) -> bool | None:
-        """True, если устройство сработало."""
+        """True when the device has triggered."""
         value = self.payload.get(self._field)
         return bool(value) if value is not None else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Атрибуты payload и текстовое состояние, как в WebUI."""
+        """Payload attributes plus the textual state, as displayed in the WebUI."""
         attrs = self.payload_attributes(self._field)
         value = self.payload.get(self._field)
         if isinstance(value, int):
-            attrs["состояние"] = self._states[1] if value else self._states[0]
+            attrs["state_text"] = self._states[1] if value else self._states[0]
         return attrs
 
 
 class ZontFaultBinarySensor(ZontBaseEntity, BinarySensorEntity):
-    """Авария (поле f контура) или ошибка адаптера котла (state == 2)."""
+    """Circuit fault (f field) or boiler adapter error (state == 2)."""
 
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
 
@@ -144,25 +144,25 @@ class ZontFaultBinarySensor(ZontBaseEntity, BinarySensorEntity):
         field: str,
         on_value: int = 1,
     ) -> None:
-        """Инициализация с указанием поля и значения «авария»."""
+        """Initialize with the field and the "fault" value."""
         super().__init__(coordinator, entry, key, name, unique_suffix=f"fault-{field}")
         self._field = field
         self._on_value = on_value
 
     @property
     def is_on(self) -> bool | None:
-        """True при аварии/ошибке."""
+        """True on fault/error."""
         value = self.payload.get(self._field)
         return value == self._on_value if value is not None else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Атрибуты payload."""
+        """Payload attributes."""
         return self.payload_attributes(self._field)
 
 
 class ZontSwitchStateBinarySensor(ZontBaseEntity, BinarySensorEntity):
-    """Состояние веб-элемента-переключателя (stype 1/2), только чтение."""
+    """State of a web element switch (stype 1/2), read-only."""
 
     def __init__(
         self,
@@ -171,16 +171,16 @@ class ZontSwitchStateBinarySensor(ZontBaseEntity, BinarySensorEntity):
         key: str,
         name: str,
     ) -> None:
-        """Инициализация."""
+        """Initialize."""
         super().__init__(coordinator, entry, key, name, unique_suffix="state")
 
     @property
     def is_on(self) -> bool | None:
-        """True, если переключатель включён (s == 1)."""
+        """True when the switch is on (s == 1)."""
         value = self.payload.get("s")
         return bool(value) if value is not None else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """Атрибуты payload."""
+        """Payload attributes."""
         return self.payload_attributes("s")

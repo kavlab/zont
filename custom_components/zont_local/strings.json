@@ -1,0 +1,50 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to ZONT",
+        "description": "Enter the local address of the ZONT controller and its WebUI credentials. The integration only reads data from the controller and never changes any settings.",
+        "data": {
+          "host": "Host or IP address of the controller",
+          "username": "Username",
+          "password": "Password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate ZONT",
+        "description": "Authentication failed for {host}. Enter the current WebUI credentials.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to the controller",
+      "invalid_auth": "Invalid username or password",
+      "unknown": "Unknown error"
+    },
+    "abort": {
+      "already_configured": "A controller with this address is already configured",
+      "reauth_successful": "Credentials updated"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "boiler_state": {
+        "name": "{name}: state",
+        "state": {
+          "off": {
+            "name": "Off"
+          },
+          "on": {
+            "name": "On"
+          },
+          "error": {
+            "name": "Error"
+          }
+        }
+      }
+    }
+  }
+}

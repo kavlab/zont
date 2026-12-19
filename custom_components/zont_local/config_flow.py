@@ -1,4 +1,4 @@
-"""Config flow для интеграции Zont Local."""
+"""Config flow for the Zont Local integration."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ import aiohttp
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
-from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -36,16 +35,16 @@ REAUTH_SCHEMA = vol.Schema(
 
 
 class ZontConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Config flow: проверяет подключение (только чтение) и создаёт запись."""
+    """Config flow: verifies the connection (read-only) and creates the entry."""
 
     VERSION = 1
 
     def __init__(self) -> None:
-        """Инициализация flow."""
+        """Initialize the flow."""
         self._reauth_entry: config_entries.ConfigEntry | None = None
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        """Шаг ввода адреса и учётных данных."""
+        """Handle the host and credentials input."""
         errors: dict[str, str] = {}
         if user_input is not None:
             await self.async_set_unique_id(user_input[CONF_HOST])
@@ -64,7 +63,7 @@ class ZontConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             except (TimeoutError, ZontConnectionError, ZontError, aiohttp.ClientError):
                 errors["base"] = "cannot_connect"
             except Exception:
-                _LOGGER.exception("Неожиданная ошибка при проверке подключения")
+                _LOGGER.exception("Unexpected error while testing the connection")
                 errors["base"] = "unknown"
             else:
                 return self.async_create_entry(
@@ -76,14 +75,14 @@ class ZontConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> FlowResult:
-        """Повторная авторизация (например, после смены пароля на контроллере)."""
+        """Re-authentication (e.g. after the controller password was changed)."""
         self._reauth_entry = self.hass.config_entries.async_get_entry(
             self.context["entry_id"]
         )
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        """Шаг ввода новых учётных данных."""
+        """Handle the new credentials input."""
         errors: dict[str, str] = {}
         assert self._reauth_entry is not None
         entry = self._reauth_entry
@@ -119,9 +118,3 @@ class ZontConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 CONF_HOST: entry.data[CONF_HOST],
             },
         )
-
-    @staticmethod
-    @callback
-    def async_get_options_flow(config_entry: config_entries.ConfigEntry) -> None:
-        """Опций пока нет."""
-        return

@@ -1,4 +1,4 @@
-"""Базовая сущность интеграции Zont Local."""
+"""Base entity for the Zont Local integration."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from .coordinator import ZontDataUpdateCoordinator
 
 
 class ZontBaseEntity(CoordinatorEntity[ZontDataUpdateCoordinator]):
-    """Базовый класс сущностей ZONT с device_info и доступностью по полю a."""
+    """Base ZONT entity with device_info and availability based on the "a" field."""
 
     _attr_has_entity_name = True
 
@@ -26,10 +26,10 @@ class ZontBaseEntity(CoordinatorEntity[ZontDataUpdateCoordinator]):
         name: str,
         unique_suffix: str | None = None,
     ) -> None:
-        """Инициализация сущности.
+        """Initialize the entity.
 
-        key — ключ payload в данных координатора ("<тип>_<id>").
-        unique_suffix — суффикс unique_id для дополнительных сущностей одного устройства.
+        key — payload key in the coordinator data ("<type>_<id>").
+        unique_suffix — unique_id suffix for extra entities of the same device.
         """
         super().__init__(coordinator)
         self._entry = entry
@@ -48,19 +48,19 @@ class ZontBaseEntity(CoordinatorEntity[ZontDataUpdateCoordinator]):
 
     @property
     def payload(self) -> dict[str, Any]:
-        """Payload устройства из данных координатора."""
+        """Device payload from the coordinator data."""
         return self.coordinator.data.get(self._key, {})
 
     @property
     def available(self) -> bool:
-        """Сущность доступна, если контроллер ответил и устройство на связи (a != 0)."""
+        """Entity is available when the controller answered and the device is online (a != 0)."""
         available = super().available and self._key in self.coordinator.data
         if available and "a" in self.payload:
-            # a == 0 означает «нет связи» с устройством (как в JS WebUI)
+            # a == 0 means "no communication" with the device (as in the WebUI JS)
             return self.payload["a"] != 0
         return available
 
     def payload_attributes(self, *excluded: str) -> dict[str, Any]:
-        """Дополнительные атрибуты из payload (без служебных и значимых полей)."""
+        """Extra attributes from the payload (without service and value fields)."""
         service = {"id", "type", "name", *excluded}
         return {k: v for k, v in self.payload.items() if k not in service}
