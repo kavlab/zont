@@ -1,0 +1,12 @@
+{
+  "domain": "zont_smart_local",
+  "name": "Zont Local",
+  "codeowners": ["@kavlab"],
+  "config_flow": true,
+  "documentation": "https://github.com/kavlab/zont",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/kavlab/zont/issues",
+  "requirements": [],
+  "version": "1.0.2"
+}

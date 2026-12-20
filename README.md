@@ -45,7 +45,7 @@ Battery and signal sensors and the error code are `diagnostic` entities.
 
 ### Manual
 
-1. Copy `custom_components/zont_local/` into `config/custom_components/`
+1. Copy `custom_components/zont_smart_local/` into `config/custom_components/`
    of your Home Assistant.
 2. Restart HA and add the integration as above.
 

@@ -1,6 +1,6 @@
 """Constants for the Zont Local integration (local WebSocket API of ZONT controllers)."""
 
-DOMAIN = "zont_local"
+DOMAIN = "zont_smart_local"
 
 CONF_HOST = "host"
 CONF_USERNAME = "username"
