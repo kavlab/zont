@@ -1,4 +1,4 @@
-"""Sensors for the Zont Local integration."""
+"""Sensors for the ZONT Smart Local integration."""
 
 from __future__ import annotations
 

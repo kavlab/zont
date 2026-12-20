@@ -1,6 +1,6 @@
 {
   "domain": "zont_smart_local",
-  "name": "Zont Local",
+  "name": "ZONT Smart Local",
   "codeowners": ["@kavlab"],
   "config_flow": true,
   "documentation": "https://github.com/kavlab/zont",

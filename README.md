@@ -1,4 +1,4 @@
-# Zont Local — Home Assistant integration for ZONT controllers
+# ZONT Smart Local — Home Assistant integration for ZONT controllers
 
 Local Home Assistant integration for the **ZONT Smart New** controller connected
 to a gas boiler. It talks to the controller directly over the local network
@@ -39,8 +39,8 @@ Battery and signal sensors and the error code are `diagnostic` entities.
 ### HACS (custom repository)
 
 1. *HACS → ⋮ → Custom repositories* → add this repository, category **Integration**.
-2. Install **Zont Local**, restart Home Assistant.
-3. *Settings → Devices & Services → Add Integration → Zont Local*.
+2. Install **ZONT Smart Local**, restart Home Assistant.
+3. *Settings → Devices & Services → Add Integration → ZONT Smart Local*.
 4. Enter the controller IP address and the WebUI credentials.
 
 ### Manual

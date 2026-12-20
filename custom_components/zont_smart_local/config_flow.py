@@ -1,4 +1,4 @@
-"""Config flow for the Zont Local integration."""
+"""Config flow for the ZONT Smart Local integration."""
 
 from __future__ import annotations
 

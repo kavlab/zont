@@ -1,4 +1,4 @@
-"""Constants for the Zont Local integration (local WebSocket API of ZONT controllers)."""
+"""Constants for the ZONT Smart Local integration (local WebSocket API of ZONT controllers)."""
 
 DOMAIN = "zont_smart_local"
 

@@ -1,4 +1,4 @@
-"""Zont Local integration: local WebSocket connection to a ZONT controller.
+"""ZONT Smart Local integration: local WebSocket connection to a ZONT controller.
 
 The integration only reads data from the controller (req_ids / req_state)
 and never sends any control commands (cmd).

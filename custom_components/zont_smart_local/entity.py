@@ -1,4 +1,4 @@
-"""Base entity for the Zont Local integration."""
+"""Base entity for the ZONT Smart Local integration."""
 
 from __future__ import annotations
 

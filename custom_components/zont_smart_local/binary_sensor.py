@@ -1,4 +1,4 @@
-"""Binary sensors for the Zont Local integration: alarms, faults, on/off states."""
+"""Binary sensors for the ZONT Smart Local integration: alarms, faults, on/off states."""
 
 from __future__ import annotations
 
